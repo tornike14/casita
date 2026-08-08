@@ -1208,6 +1208,45 @@ def demo(fixture: Path, host: str, port: int):
             console.print("\n[yellow]demo server stopped[/yellow]")
 
 
+@cli.command(name="training")
+@click.option(
+    "--import", "import_dir",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Folder of GPX files to import. Strava per-activity exports work as is.",
+)
+@click.option(
+    "--privacy-radius", default=250.0,
+    help="Meters around each run's start dropped from stored tracks.",
+)
+@click.option(
+    "--db", type=click.Path(dir_okay=False, path_type=Path), default=None,
+    help="Target database. Defaults to the usual casita DB.",
+)
+def training_cmd(import_dir: Path | None, privacy_radius: float, db: Path | None):
+    """Import GPX runs and build the training profile behind the
+    per-listing training section. Without --import, show the profile."""
+    from .training import import_folder, load_profile
+
+    if db:
+        os.environ["CASITA_DB_PATH"] = str(db)
+    with storage.connect() as conn:
+        if import_dir:
+            profile = import_folder(
+                import_dir, conn, ROOT / "fixtures" / "runs",
+                privacy_radius=privacy_radius,
+            )
+            skipped = profile.pop("skipped", 0)
+            note = f", skipped {skipped} unreadable" if skipped else ""
+            console.print(f"[green]imported:[/green] {int(profile.pop('runs_count'))} runs{note}")
+        else:
+            profile = load_profile(conn)
+            if not profile:
+                console.print("no training data yet: casita training --import <folder>")
+                return
+        for key in sorted(profile):
+            console.print(f"  {key}: {profile[key]:g}")
+
+
 # ---------------------------------------------------------------------------
 # Cloud-synced verbs — optional private deployment helpers.
 #
