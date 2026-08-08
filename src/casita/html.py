@@ -947,6 +947,20 @@ h1 {
   pointer-events: none; z-index: 2;
   backdrop-filter: blur(10px);
 }
+.terrain-badge {
+  position: absolute;
+  bottom: 13px; left: 13px;
+  background: var(--backdrop);
+  color: rgba(255,255,255,0.92);
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  backdrop-filter: blur(10px);
+  pointer-events: none; z-index: 2;
+}
 .dog-badge-large_ok { color: #fff;  background: rgba(53,92,67,0.82); }
 .dog-badge-dogs_ok  { color: #fff;  background: rgba(53,92,67,0.82); }
 .dog-badge-small_only { color: #fff; background: rgba(156,115,33,0.85); }
@@ -1391,7 +1405,7 @@ def _amenity_chips(L: Listing) -> list[str]:
 
 def _card(L: Listing, walk_map: dict | None = None, convo: dict | None = None,
           drive_bakery: tuple | None = None, drive_map: dict | None = None,
-          feature: bool = False) -> str:
+          feature: bool = False, door_badge: str | None = None) -> str:
     """Card surface — editorial listing card:
        Photo (carousel) · source + dog overlays · neighborhood + fit verdict ·
        price + size · address · Gemini take · amenity + conversation chips.
@@ -1409,6 +1423,9 @@ def _card(L: Listing, walk_map: dict | None = None, convo: dict | None = None,
     dog_badge = (
         f'<span class="dog-badge dog-badge-{_esc(L.dog_policy)}">{_esc(dog_label)}</span>'
         if dog_label else ""
+    )
+    terrain_badge = (
+        f'<span class="terrain-badge">{_esc(door_badge)}</span>' if door_badge else ""
     )
 
     photos = L.photos or ([L.image_url] if L.image_url else [])
@@ -1430,18 +1447,18 @@ def _card(L: Listing, walk_map: dict | None = None, convo: dict | None = None,
             f'<div class="carousel">'
             f'<div class="carousel-track">{slides}</div>'
             f'<div class="carousel-dots">{dots}</div>'
-            f'{badge}{dog_badge}</div>'
+            f'{badge}{dog_badge}{terrain_badge}</div>'
         )
     elif photos:
         img_html = (
             f'<a class="img-wrap" href="{detail_href}">'
             f'<img src="{_esc(photos[0])}" alt="" loading="lazy">'
-            f'{badge}{dog_badge}</a>'
+            f'{badge}{dog_badge}{terrain_badge}</a>'
         )
     else:
         img_html = (
             f'<a class="img-wrap" href="{detail_href}">'
-            f'<div class="no-img">no photo</div>{badge}{dog_badge}</a>'
+            f'<div class="no-img">no photo</div>{badge}{dog_badge}{terrain_badge}</a>'
         )
 
     price = f"${L.price:,}/mo" if L.price else "price on request"
@@ -1627,10 +1644,12 @@ def render(
     drive_bakery_map: dict | None = None,
     drive_map: dict | None = None,
     title: str = "Casita",
+    door_badges: dict[str, str] | None = None,
 ) -> str:
     convo_map = convo_map or {}
     drive_bakery_map = drive_bakery_map or {}
     drive_map = drive_map or {}
+    door_badges = door_badges or {}
 
     # Pick the feature card — the top-ranked strong fit that isn't eliminated.
     # rank() already sorts best-first, so the first qualifying listing wins.
@@ -1645,7 +1664,8 @@ def render(
     cards = "\n".join(
         _card(L, walk_map=walk_map, convo=convo_map.get(L.key),
               drive_bakery=drive_bakery_map.get(L.key),
-              drive_map=drive_map, feature=(L.key == feature_key))
+              drive_map=drive_map, feature=(L.key == feature_key),
+              door_badge=door_badges.get(L.key))
         for L in listings
     )
     ts_raw = (run["finished_at"] or run["started_at"]) if run else datetime.utcnow().isoformat()

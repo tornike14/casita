@@ -1068,6 +1068,11 @@ def _render_site(filename: str, output_dir: Path) -> dict[str, int | Path]:
             for L in listings
             if storage.conversation_state(conn, L.key) is not None
         }
+        from . import terrain
+        door_badges = {
+            row["listing_key"]: terrain.door_badge(row)
+            for row in conn.execute("SELECT * FROM listing_terrain")
+        }
     if not listings:
         console.print("[red]no listings in DB — run `casita search` first[/red]")
         out_html = output_dir / filename
@@ -1094,6 +1099,7 @@ def _render_site(filename: str, output_dir: Path) -> dict[str, int | Path]:
     out_html.write_text(html.render(
         listings, run=run, walk_map=walk_map, convo_map=convo_map,
         drive_bakery_map=drive_bakery_map, drive_map=drive_map,
+        door_badges=door_badges,
     ))
 
     # Per-listing detail pages — one file per active listing under tmp/listing/.

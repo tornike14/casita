@@ -61,7 +61,9 @@ def _scrub(s: str | None) -> str | None:
         s = pat.sub("[redacted]", s)
     return s
 from .models import Listing
-from .walk import BAKERIES, BEACHES, PRESIDIO_GATES, TRAILS, minutes_to, nearest
+from .terrain import gyms_near, profile_points, terrain_for
+from .training import load_profile, load_run_distances, week_for
+from .walk import BAKERIES, BEACHES, PRESIDIO_GATES, TRAILS, is_marin, minutes_to, nearest
 
 ROOT = Path(__file__).parent.parent.parent
 
@@ -152,6 +154,14 @@ _DETAIL_CSS = """
 }
 
 .detail-kv .row { display: flex; gap: 14px; padding: 9px 0; font-size: 14.5px; border-bottom: 1px solid var(--line); }
+.training-intro { font-size: 14px; line-height: 1.55; color: var(--ink-2); margin-bottom: 10px; }
+.terrain-strip { display: block; width: 100%; height: 56px; margin: 8px 0 2px; }
+.terrain-strip-cap { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; color: var(--ink-3); margin-bottom: 10px; }
+.place {
+  font-weight: 600; color: var(--gold); background: var(--gold-soft);
+  padding: 0 3px; border-radius: 5px; white-space: nowrap;
+}
+.route-link { white-space: nowrap; }
 .detail-kv .row:last-child { border-bottom: 0; }
 .detail-kv .k { color: var(--ink-3); text-transform: uppercase; font-size: 11px; letter-spacing: 0.07em; min-width: 110px; padding-top: 3px; font-weight: 600; }
 .detail-kv .v { color: var(--ink); flex: 1; font-weight: 500; }
@@ -359,6 +369,125 @@ def _render_kv(L: Listing, walk_map, drive_map, drive_bakery) -> str:
     return f'<div class="detail-kv">{"".join(rows)}</div>'
 
 
+def _terrain_strip_svg(t_row: sqlite3.Row) -> str:
+    """Small elevation profile of the walk from the front door to the
+    nearest park: left end is the door, right end is the park."""
+    pts = profile_points(t_row)
+    if len(pts) < 2:
+        return ""
+    max_d = pts[-1][0]
+    elevations = [e for _, e in pts]
+    lo, hi = min(elevations), max(elevations)
+    # A minimum vertical span keeps flat ground looking flat instead of
+    # amplifying meter-level DEM noise into fake hills.
+    span = max(hi - lo, 15.0)
+    coords = []
+    for d, e in pts:
+        x = 6 + (d / max_d) * 548
+        y = 48 - ((e - lo) / span) * 38
+        coords.append((x, y))
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+    area = f"6,52 {line} 554,52"
+    x0, y0 = coords[0]
+    x1, y1 = coords[-1]
+    return (
+        '<svg class="terrain-strip" viewBox="0 0 560 56" preserveAspectRatio="none" '
+        'role="img" aria-label="elevation profile from the door to the park">'
+        f'<polygon points="{area}" fill="var(--accent)" opacity="0.14"></polygon>'
+        f'<polyline points="{line}" fill="none" stroke="var(--accent)" '
+        'stroke-width="1.6" stroke-linejoin="round"></polyline>'
+        f'<circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.2" fill="var(--accent)"></circle>'
+        f'<circle cx="{x1:.1f}" cy="{y1:.1f}" r="3.2" fill="var(--accent)"></circle>'
+        "</svg>"
+        '<div class="terrain-strip-cap">'
+        f'<span>your door · {round(pts[0][1])} m</span>'
+        f'<span>{_esc(t_row["park_name"])} · {round(pts[-1][1])} m</span>'
+        "</div>"
+    )
+
+
+def _route_url(origin: tuple[float, float], stops: list[tuple[float, float]],
+               mode: str, loop: bool) -> str:
+    """Keyless Google Maps directions link. Loop routes return to the
+    door through every stop; one-way routes end at the last stop."""
+    def pt(p):
+        return f"{p[0]:.5f},{p[1]:.5f}"
+
+    if loop:
+        dest, waypoints = origin, stops
+    else:
+        dest, waypoints = stops[-1], stops[:-1]
+    url = (
+        "https://www.google.com/maps/dir/?api=1"
+        f"&origin={pt(origin)}&destination={pt(dest)}&travelmode={mode}"
+    )
+    if waypoints:
+        url += "&waypoints=" + "%7C".join(pt(p) for p in waypoints)
+    return url
+
+
+def _mark_places(text: str, places: list[str]) -> str:
+    """Escape, then bold the place names so the eye can catch them.
+    Deliberately not links: green is the site's color for navigation."""
+    marked = _esc(text)
+    for place in sorted(set(places), key=len, reverse=True):
+        marked = marked.replace(
+            _esc(place), f'<span class="place">{_esc(place)}</span>')
+    return marked
+
+
+def _render_training(L: Listing, conn: sqlite3.Connection) -> str:
+    """The training section, or empty when the listing has no coordinates
+    or no training data has been imported."""
+    if L.lat is None or L.lng is None:
+        return ""
+    profile = load_profile(conn)
+    if not profile:
+        return ""
+    t_row = terrain_for(conn, L.key)
+    gyms = gyms_near(conn, L.lat, L.lng)
+    week = week_for(profile, t_row, gyms, L.lat, L.lng, is_marin(L),
+                    load_run_distances(conn))
+    if not week:
+        return ""
+    strip = _terrain_strip_svg(t_row) if t_row and t_row["park_name"] else ""
+    rows = []
+    for run in week["runs"]:
+        text = _mark_places(run["text"], run["places"])
+        place = run.get("place")
+        if place:
+            search = ("https://www.google.com/maps/search/?api=1&query="
+                      + quote_plus(place["query"]))
+            text = (
+                f'<a href="{_esc(search)}" target="_blank" rel="noopener">'
+                f'{_esc(place["name"])} <span class="material-symbols-outlined '
+                'link-icon">arrow_outward</span></a>, ' + text
+            )
+        if run["stops"]:
+            url = _route_url((L.lat, L.lng), run["stops"], run["mode"], run["loop"])
+            text += (
+                f' <a class="route-link" href="{_esc(url)}" target="_blank" '
+                'rel="noopener">route <span class="material-symbols-outlined '
+                'link-icon">arrow_outward</span></a>'
+            )
+        rows.append(
+            f'<div class="row"><span class="k">{_esc(run["label"])}</span>'
+            f'<span class="v">{text}</span></div>'
+        )
+    outro = (
+        f'<div class="training-intro" style="margin-top:10px">{_esc(week["outro"])}</div>'
+        if week["outro"] else ""
+    )
+    return (
+        '<div class="detail-section"><h2>Training from this door</h2>'
+        f'<div class="training-intro">{_mark_places(week["intro"], week["intro_places"])}</div>'
+        f"{strip}"
+        f'<div class="detail-kv">{"".join(rows)}</div>'
+        f"{outro}"
+        "</div>"
+    )
+
+
 def _render_thread(conn: sqlite3.Connection, listing_key: str) -> str:
     rows = conn.execute(
         "SELECT direction, sender, body, ts, extracted_json FROM interactions WHERE listing_key=? ORDER BY ts",
@@ -539,6 +668,8 @@ def render_detail(L: Listing, conn: sqlite3.Connection, walk_map=None,
         f'</div>'
     )
 
+    training_html = _render_training(L, conn)
+
     source_link = ""
     # Primary source first, then every duplicate found via cross-source dedup.
     # `also_on` is populated by dedup.deduplicate_db when this listing absorbed
@@ -641,6 +772,7 @@ def render_detail(L: Listing, conn: sqlite3.Connection, walk_map=None,
   {vote_bar_html}
   {vibe_html}
   {facts_html}
+  {training_html}
   {thread_html}
   {shots_html}
   {streetview_html}

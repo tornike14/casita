@@ -261,6 +261,170 @@ def test_privacy_radius_zero_disables_the_mask(tmp_path, monkeypatch):
     assert _haversine_km(HOME[0], HOME[1], kept[0][0], kept[0][1]) < 0.01
 
 
+PROFILE = {
+    "steady_pace": 6.17, "easy_pace": 6.3, "typical_km": 5.3, "max_km": 10.6,
+    "weekly_km": 14.4, "climb_per_km": 14.4, "avg_climb_m": 76, "runs_count": 15,
+}
+TERRAIN_FLAT = {
+    "grade_class": "flat", "grade_pct": 0.8, "park_name": "Argonne Playground",
+    "park_lat": 37.7776, "park_lng": -122.4791, "park_walk_min": 8,
+    "profile_json": '[[0, 5.0], [400, 6.0], [800, 6.5]]',
+}
+GYMS = [{"name": "Sunset Gym", "walk_min": 9, "lat": 37.76, "lng": -122.49, "kind": "gym"}]
+SF = (37.776, -122.49)
+DISTANCES = [5.0, 5.2, 5.3, 5.5, 7.5, 10.6]
+
+
+def _run(week, key):
+    return next(r for r in week["runs"] if r["key"] == key)
+
+
+def test_week_for_is_deterministic_and_reads_right():
+    args = (PROFILE, TERRAIN_FLAT, GYMS, SF[0], SF[1], False, DISTANCES)
+    week = training.week_for(*args)
+    assert week == training.week_for(*args)
+    assert "essentially flat" in week["intro"]
+    assert "Argonne Playground" in week["intro"]
+    assert week["intro_places"] == ["Argonne Playground"]
+    gym = _run(week, "gym")
+    assert gym["label"] == "gym"
+    assert gym["text"] == "9 min walk."
+    assert gym["place"] == {"name": "Sunset Gym", "query": "Sunset Gym, San Francisco, CA"}
+    assert gym["loop"] is False
+    assert gym["stops"] == [(GYMS[0]["lat"], GYMS[0]["lng"])]
+    easy = _run(week, "easy")
+    assert easy["text"].startswith("One mile out and back toward Argonne Playground")
+    assert "easy pace" in easy["text"]
+    assert easy["stops"] == [(TERRAIN_FLAT["park_lat"], TERRAIN_FLAT["park_lng"])]
+    standard = _run(week, "standard")
+    assert "About 5.3 km" in standard["text"]
+    assert "Matches 4 of your last 6 runs." in standard["text"]
+    assert len(standard["stops"]) == 1
+    long = _run(week, "long")
+    assert "out and back" in long["text"]
+    assert long["mode"] == "walking"
+    assert long["places"][0] in long["text"]
+    assert len(long["stops"]) >= 1
+
+
+def test_easy_day_counts_the_return_climb_on_a_downhill_start():
+    # Door above a waterfront park: all downhill out means the same
+    # meters climbed coming back.
+    terrain = dict(TERRAIN_FLAT, grade_class="steep", grade_pct=18.0,
+                   profile_json='[[0, 33.0], [80, 20.0], [160, 7.0]]')
+    week = training.week_for(PROFILE, terrain, [], SF[0], SF[1], False, DISTANCES)
+    assert "About 25 m of climb." in _run(week, "easy")["text"]
+
+
+def test_week_for_marin_listing_uses_drive_phrasing():
+    week = training.week_for(PROFILE, None, [], 37.906, -122.545, True, DISTANCES)
+    long = _run(week, "long")
+    assert long["text"].startswith("Drive to ")
+    assert "11 km" in long["text"]
+    assert long["mode"] == "driving"
+    assert len(long["stops"]) == 1
+
+
+def test_week_for_without_profile_returns_none():
+    assert training.week_for({}, TERRAIN_FLAT, GYMS, SF[0], SF[1], False, []) is None
+
+
+def test_week_for_no_gym_no_park_still_composes():
+    terrain = dict(TERRAIN_FLAT, park_name=None, park_lat=None, park_lng=None,
+                   profile_json=None)
+    week = training.week_for(PROFILE, terrain, [], SF[0], SF[1], False, DISTANCES)
+    assert [r["key"] for r in week["runs"]] == ["easy", "standard", "long"]
+    assert "out and back from the door" in _run(week, "easy")["text"]
+
+
+def test_gyms_near_prefers_real_gym_over_closer_studio(tmp_path, monkeypatch):
+    monkeypatch.setenv("CASITA_DB_PATH", str(tmp_path / "t.sqlite"))
+    with storage.connect() as conn:
+        conn.executemany(
+            "INSERT INTO training_gyms (osm_id, name, lat, lng, kind) VALUES (?, ?, ?, ?, ?)",
+            [
+                ("node/1", "Purusha YogaStudio", 37.7702, -122.4402, "studio"),
+                ("node/2", "Sunset Fitness", 37.7740, -122.4440, "gym"),
+            ],
+        )
+        from casita.terrain import gyms_near
+
+        near = gyms_near(conn, 37.7700, -122.4400)
+        assert near[0]["name"] == "Sunset Fitness"
+        assert near[0]["walk_min"] > near[1]["walk_min"]
+
+
+def test_gym_row_labels_a_studio_honestly():
+    studio = [{"name": "Purusha YogaStudio", "walk_min": 9,
+               "lat": 37.76, "lng": -122.49, "kind": "studio"}]
+    week = training.week_for(PROFILE, TERRAIN_FLAT, studio, SF[0], SF[1], False, DISTANCES)
+    gym = _run(week, "gym")
+    assert gym["label"] == "studio"
+    assert gym["place"]["name"] == "Purusha YogaStudio"
+
+
+def test_long_run_prices_itself_in_croissants():
+    # North Mill Valley door: Dipsea is the matching trailhead and
+    # Madrona bakery sits 160 m from it.
+    marin = training.week_for(PROFILE, None, [], 37.94, -122.548, True, DISTANCES)
+    text = _run(marin, "long")["text"]
+    assert "practically at the trailhead" in text
+    assert "worth roughly two croissants" in text
+
+
+def test_outro_flat_listing_for_a_climbing_runner():
+    week = training.week_for(PROFILE, TERRAIN_FLAT, GYMS, SF[0], SF[1], False, DISTANCES)
+    assert week["outro"] == (
+        "Flatter than what you are used to. Your pace will look suspicious here."
+    )
+
+
+def test_outro_steep_listing_compares_first_kilometer():
+    terrain = dict(TERRAIN_FLAT, grade_class="steep", grade_pct=15.0,
+                   profile_json='[[0, 5.0], [250, 45.0], [500, 85.0], [800, 110.0]]')
+    week = training.week_for(PROFILE, terrain, GYMS, SF[0], SF[1], False, DISTANCES)
+    assert week["outro"] == (
+        "Your runs so far climb about 75 m on average. "
+        "The easy loop here does that before the first kilometer."
+    )
+
+
+def test_outro_silent_when_terrain_is_unremarkable():
+    terrain = dict(TERRAIN_FLAT, grade_class="rolling", grade_pct=3.5)
+    week = training.week_for(PROFILE, terrain, GYMS, SF[0], SF[1], False, DISTANCES)
+    assert week["outro"] == ""
+
+
+def test_route_url_loops_home_or_ends_at_the_last_stop():
+    from casita.listing_page import _route_url
+
+    walk = _route_url((37.77, -122.49), [(37.78, -122.48), (37.783, -122.459)],
+                      "walking", loop=True)
+    assert "origin=37.77000,-122.49000" in walk
+    assert "destination=37.77000,-122.49000" in walk
+    assert "waypoints=37.78000,-122.48000%7C37.78300,-122.45900" in walk
+    assert "travelmode=walking" in walk
+
+    drive = _route_url((37.906, -122.545), [(37.905, -122.548)], "driving", loop=False)
+    assert "destination=37.90500,-122.54800" in drive
+    assert "waypoints" not in drive
+    assert "travelmode=driving" in drive
+
+    gym = _route_url((37.77, -122.49), [(37.775, -122.485)], "walking", loop=False)
+    assert "destination=37.77500,-122.48500" in gym
+    assert "waypoints" not in gym
+    assert "travelmode=walking" in gym
+
+
+def test_mark_places_bolds_names_after_escaping():
+    from casita.listing_page import _mark_places
+
+    marked = _mark_places("Ends near Lover's Lane.", ["Lover's Lane"])
+    assert marked.count('<span class="place">') == 1
+    assert "Lover" in marked
+    assert "<script" not in _mark_places("<script>bad</script>", [])
+
+
 def test_build_profile_pace_bands_from_known_runs():
     runs = [
         {"pace_min_per_km": p, "distance_km": d, "climb_m": 10, "day_offset": o}
