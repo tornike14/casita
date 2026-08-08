@@ -57,6 +57,7 @@ docs page before changing code.
 | Deterministic and LLM ranking | [`docs/how-it-works/ranking.md`](docs/how-it-works/ranking.md) |
 | Vote feedback loop | [`docs/how-it-works/learning.md`](docs/how-it-works/learning.md) |
 | Static rendering | [`docs/how-it-works/static-site.md`](docs/how-it-works/static-site.md) |
+| Training week, terrain and GPX import | [`docs/how-it-works/training.md`](docs/how-it-works/training.md) |
 
 ## Public-Repo Contract
 

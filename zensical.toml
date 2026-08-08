@@ -17,6 +17,7 @@ nav = [
     { "Ranking" = "how-it-works/ranking.md" },
     { "Learning" = "how-it-works/learning.md" },
     { "Static Site" = "how-it-works/static-site.md" },
+    { "Training" = "how-it-works/training.md" },
   ] },
   { "Architecture" = "architecture.md" },
   { "Data Model" = "data-model.md" },
