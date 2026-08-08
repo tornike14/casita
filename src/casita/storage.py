@@ -187,6 +187,27 @@ CREATE TABLE IF NOT EXISTS training_gyms (
   lat REAL NOT NULL,
   lng REAL NOT NULL
 );
+
+-- Imported training activities, one row per GPX file. Unrelated to the
+-- scrape-session `runs` table above. Stats are computed on the full track
+-- before the privacy mask, so they stay exact while the stored geometry in
+-- fixtures/runs/ is masked, thinned and date-shifted.
+CREATE TABLE IF NOT EXISTS training_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  file TEXT NOT NULL,        -- sanitized copy under fixtures/runs/
+  name TEXT,
+  distance_km REAL NOT NULL,
+  duration_min REAL,         -- moving time
+  pace_min_per_km REAL,
+  climb_m REAL,
+  day_offset INTEGER NOT NULL  -- days since the earliest imported run
+);
+
+-- Aggregates over training_runs, rebuilt on every import.
+CREATE TABLE IF NOT EXISTS training_profile (
+  key TEXT PRIMARY KEY,
+  value REAL NOT NULL
+);
 """
 
 COLUMNS = [
