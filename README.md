@@ -33,22 +33,8 @@ writes the plans.
 
 One listing's section, verbatim from the demo:
 
-> **Training from this door**
->
-> This block sits on a gentle grade, about 4%. Cabrillo Playground is about
-> a 6 minute walk.
->
-> *elevation strip: your door · 24 m, Cabrillo Playground · 40 m*
->
-> **easy day** One mile out and back toward Cabrillo Playground, about 10
-> minutes at your easy pace. About 15 m of climb.
-> **standard** About 5.3 km at your steady pace, roughly 35 minutes. Matches
-> 7 of your last 15 runs.
-> **long run** About 12 km out and back to Inspiration Pt. That is about
-> 1 km past your longest, so ease into it. Gently rolling on the way out.
-> Arsicault is about 1 km from the turnaround. The run is worth roughly two
-> croissants.
-> **gym** Muscle Beach, 12 min walk.
+<img width="1796" height="806" alt="image" src="https://github.com/user-attachments/assets/c7f54a88-5c91-4394-b73f-749eca855456" />
+
 
 Each run links a Google Maps walking route from the door through its stops
 and back. Marin listings get drive-to-trailhead phrasing instead. The demo
