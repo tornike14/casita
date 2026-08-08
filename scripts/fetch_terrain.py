@@ -98,6 +98,33 @@ def fetch_overpass(query: str, cache_dir: Path) -> dict:
     raise RuntimeError(f"overpass fetch failed: {last_error}")
 
 
+STUDIO_WORDS = ("yoga", "pilates", "barre", "dance", "wellness", "studio",
+                "stretch", "core40", "orangetheory", "orange theory")
+MARTIAL_WORDS = ("jiu-jitsu", "jiu jitsu", "jujitsu", "karate", "judo",
+                 "taekwondo", "wushu", "kung fu", "krav maga", "aikido",
+                 "muay thai", "martial arts")
+
+
+def is_martial_arts(name: str, tags: dict) -> bool:
+    """Martial arts academies are tagged fitness_centre too, but they
+    are not where a runner goes for a strength day. Boxing gyms stay:
+    bags, conditioning and weights."""
+    haystack = (tags.get("sport", "") + " " + name).lower()
+    return any(w in haystack for w in MARTIAL_WORDS)
+
+
+def gym_kind(name: str, tags: dict) -> str:
+    """OSM tags yoga studios and boutique training spaces as
+    fitness_centre too. The sport tag or the name tells them apart from
+    real gyms; wellness or studio in a name means class-based boutique,
+    not racks and machines. A name that says gym outranks the studio
+    words (LiveFitGym Wellness Club is a gym)."""
+    if "gym" in name.lower():
+        return "gym"
+    haystack = (tags.get("sport", "") + " " + name).lower()
+    return "studio" if any(w in haystack for w in STUDIO_WORDS) else "gym"
+
+
 def parse_overpass(data: dict) -> tuple[list[dict], list[dict]]:
     """Returns (gyms, parks). Unnamed elements are skipped: a gym or park
     with no name is useless in prose."""
@@ -110,13 +137,18 @@ def parse_overpass(data: dict) -> tuple[list[dict], list[dict]]:
             continue
         osm_id = f"{el['type']}/{el['id']}"
         if tags.get("leisure") == "fitness_centre":
+            if is_martial_arts(name, tags):
+                continue
             if el["type"] == "node":
                 lat, lng = el.get("lat"), el.get("lon")
             else:
                 center = el.get("center", {})
                 lat, lng = center.get("lat"), center.get("lon")
             if lat is not None:
-                gyms.append({"osm_id": osm_id, "name": name, "lat": lat, "lng": lng})
+                gyms.append({
+                    "osm_id": osm_id, "name": name, "lat": lat, "lng": lng,
+                    "kind": gym_kind(name, tags),
+                })
         elif tags.get("leisure") in ("park", "nature_reserve"):
             vertices = []
             if el["type"] == "way":
@@ -233,6 +265,7 @@ def main() -> None:
     conn = sqlite3.connect(args.db)
     conn.row_factory = sqlite3.Row
     conn.executescript(storage.SCHEMA)
+    storage._migrate(conn)
     listings = conn.execute(
         "SELECT key, lat, lng FROM listings WHERE active = 1 "
         "AND lat IS NOT NULL AND lng IS NOT NULL"
@@ -272,8 +305,9 @@ def main() -> None:
     conn.execute("DELETE FROM training_gyms")
     for g in gyms:
         conn.execute(
-            "INSERT OR REPLACE INTO training_gyms (osm_id, name, lat, lng) VALUES (?, ?, ?, ?)",
-            (g["osm_id"], g["name"], g["lat"], g["lng"]),
+            "INSERT OR REPLACE INTO training_gyms (osm_id, name, lat, lng, kind) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (g["osm_id"], g["name"], g["lat"], g["lng"], g["kind"]),
         )
 
     class_counts: dict[str, int] = {}

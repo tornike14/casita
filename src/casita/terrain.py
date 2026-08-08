@@ -41,6 +41,17 @@ def grade_class(grade_pct: float) -> str:
     return "steep"
 
 
+def door_badge(t_row: sqlite3.Row | None) -> str | None:
+    """Index-card label for the door: trail beats grade when a park is
+    practically outside."""
+    if t_row is None:
+        return None
+    walk = t_row["park_walk_min"]
+    if walk is not None and walk <= 4:
+        return "trail door"
+    return "flat door" if t_row["grade_class"] in ("flat", "rolling") else "hill door"
+
+
 def terrain_for(conn: sqlite3.Connection, listing_key: str) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT * FROM listing_terrain WHERE listing_key = ?", (listing_key,)
@@ -61,20 +72,23 @@ def gyms_near(
     limit: int = 2,
     max_walk_min: int = GYM_MAX_WALK_MIN,
 ) -> list[dict]:
-    """Nearest gyms by offline walk time, deduped by name.
+    """Nearest gyms by offline walk time, deduped by name. Real gyms
+    rank ahead of yoga and pilates studios even when a studio is
+    closer; a studio only leads when it is all the area has.
 
     Empty list when the area has none within max_walk_min, which the
     renderer treats as "skip the gym line".
     """
-    rows = conn.execute("SELECT name, lat, lng FROM training_gyms").fetchall()
+    rows = conn.execute("SELECT name, lat, lng, kind FROM training_gyms").fetchall()
     scored = []
     for r in rows:
         minutes = walk_minutes(lat, lng, r["lat"], r["lng"])
         if minutes <= max_walk_min:
-            scored.append(
-                {"name": r["name"], "walk_min": minutes, "lat": r["lat"], "lng": r["lng"]}
-            )
-    scored.sort(key=lambda g: g["walk_min"])
+            scored.append({
+                "name": r["name"], "walk_min": minutes,
+                "lat": r["lat"], "lng": r["lng"], "kind": r["kind"],
+            })
+    scored.sort(key=lambda g: (g["kind"] != "gym", g["walk_min"]))
     out = []
     seen_names = set()
     for g in scored:

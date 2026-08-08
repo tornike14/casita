@@ -181,11 +181,15 @@ CREATE TABLE IF NOT EXISTS listing_terrain (
 
 -- Gym pool from OSM (leisure=fitness_centre), shared across listings.
 -- Nearest-gym attribution happens at read time in terrain.gyms_near.
+-- kind separates real gyms from yoga and pilates studios, which OSM
+-- tags as fitness_centre too; calling a yoga studio a gym is the kind
+-- of small lie that makes the whole section untrustworthy.
 CREATE TABLE IF NOT EXISTS training_gyms (
   osm_id TEXT PRIMARY KEY,   -- 'node/123' or 'way/456'
   name TEXT NOT NULL,
   lat REAL NOT NULL,
-  lng REAL NOT NULL
+  lng REAL NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'gym'  -- 'gym' | 'studio'
 );
 
 -- Imported training activities, one row per GPX file. Unrelated to the
@@ -245,6 +249,7 @@ _NEW_COLUMNS: list[tuple[str, str, str]] = [
     ("listings", "share_token", "TEXT"),
     ("listings", "address_verified", "INTEGER NOT NULL DEFAULT 0"),
     ("listings", "contact_note", "TEXT"),
+    ("training_gyms", "kind", "TEXT NOT NULL DEFAULT 'gym'"),
 ]
 
 

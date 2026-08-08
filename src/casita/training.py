@@ -21,7 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
 
-from .walk import _haversine_km
+from .terrain import profile_points
+from .walk import BAKERIES, BEACHES, TRAILS, _haversine_km
 
 PRIVACY_RADIUS_M = 250
 # Stored coordinates are rounded to 5 decimals, which can move a boundary
@@ -195,6 +196,8 @@ def build_profile(runs: list[dict]) -> dict:
     total_climb = sum(r["climb_m"] or 0 for r in runs)
     if total_km:
         profile["climb_per_km"] = round(total_climb / total_km, 1)
+    if runs:
+        profile["avg_climb_m"] = round(total_climb / len(runs))
     offsets = [r["day_offset"] for r in runs]
     weeks = max(1.0, (max(offsets) - min(offsets) + 1) / 7) if offsets else 1.0
     profile["weekly_km"] = round(total_km / weeks, 1)
@@ -315,3 +318,238 @@ def load_profile(conn: sqlite3.Connection) -> dict:
         row["key"]: row["value"]
         for row in conn.execute("SELECT key, value FROM training_profile")
     }
+
+
+def load_run_distances(conn: sqlite3.Connection) -> list[float]:
+    return [
+        row[0] for row in conn.execute(
+            "SELECT distance_km FROM training_runs ORDER BY day_offset, file"
+        )
+    ]
+
+
+# ---------- the training week composer ----------
+#
+# Deterministic prose from profile + terrain + the repo's own anchors.
+# No LLM anywhere in this path: every number is either measured from the
+# runner's GPX or derived from fetched terrain, and every sentence that
+# quotes one hedges with "about" because the DEM is 90 m resolution.
+
+MILE_KM = 1.609
+GRID = 1.3
+BAKERY_FINISH_MAX_M = 1200
+# Running burns roughly 60 kcal per km and a butter croissant is about
+# 300, so one croissant per five kilometers. Rough on purpose.
+KM_PER_CROISSANT = 5
+
+_NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six",
+                 "seven", "eight", "nine", "ten", "eleven", "twelve"]
+
+_GRADE_LINE = {
+    "flat": "The blocks around this door are essentially flat.",
+    "rolling": "This block sits on a gentle grade, about {pct}%.",
+    "hilly": "This block sits on a hill, about {pct}% grade.",
+    "steep": "The streets here are steep, about {pct}% grade.",
+}
+
+_LONG_CLIMB = {
+    "flat": "Flat nearly the whole way out.",
+    "rolling": "Gently rolling on the way out.",
+    "hilly": "Expect some climbing from the door.",
+    "steep": "It climbs hard leaving the door.",
+}
+
+
+def _fmt_minutes(minutes: float) -> int:
+    return round(minutes) if minutes < 15 else round(minutes / 5) * 5
+
+
+def _strip_climb(terrain: sqlite3.Row, out_leg_m: float) -> float | None:
+    """Out-and-back climb over the first out_leg_m of the profile strip.
+
+    Every descent on the way out is a climb on the way back, so the
+    total is ups plus downs of the single leg, not double the ups. A
+    door above a waterfront park climbs on the return even though the
+    run out is all downhill.
+    """
+    pts = profile_points(terrain)
+    if len(pts) < 2:
+        return None
+    climb = 0.0
+    prev = pts[0]
+    for d, e in pts[1:]:
+        if d > out_leg_m:
+            break
+        climb += abs(e - prev[1])
+        prev = (d, e)
+    return climb
+
+
+def _toward(lat: float, lng: float, to_lat: float, to_lng: float,
+            meters: float) -> tuple[float, float]:
+    """Point meters along the line from (lat, lng) toward the target."""
+    total = _haversine_km(lat, lng, to_lat, to_lng) * 1000
+    if total == 0:
+        return lat, lng
+    f = meters / total
+    return lat + (to_lat - lat) * f, lng + (to_lng - lng) * f
+
+
+def week_for(profile: dict, terrain: sqlite3.Row | None, gyms: list[dict],
+             lat: float, lng: float, marin: bool,
+             run_distances: list[float]) -> dict | None:
+    """Compose the three-run week for one address, or None when there is
+    not enough data to say anything honest.
+
+    Each run carries the place names it mentions and the route stops
+    behind it, so the renderer can highlight the names and link a
+    directions route without re-deriving anything.
+    """
+    if not profile or not profile.get("steady_pace") or not profile.get("typical_km"):
+        return None
+
+    park = terrain["park_name"] if terrain and terrain["park_name"] else None
+    park_pt = (terrain["park_lat"], terrain["park_lng"]) if park else None
+
+    intro = []
+    intro_places = []
+    if terrain:
+        intro.append(_GRADE_LINE[terrain["grade_class"]].format(
+            pct=round(terrain["grade_pct"])))
+        if park:
+            intro.append(f"{park} is about a {terrain['park_walk_min']} minute walk.")
+            intro_places.append(park)
+
+    easy_min = _fmt_minutes(MILE_KM * profile.get("easy_pace", profile["steady_pace"]))
+    where = f"toward {park}" if park else "from the door"
+    easy_text = f"One mile out and back {where}, about {easy_min} minutes at your easy pace."
+    climb = _strip_climb(terrain, MILE_KM * 1000 / 2) if terrain else None
+    if climb is not None:
+        easy_text += (
+            " Essentially no climb." if climb < 10
+            else f" About {round(climb / 5) * 5} m of climb."
+        )
+    easy = {
+        "key": "easy", "label": "easy day", "text": easy_text,
+        "places": [park] if park else [],
+        "stops": [park_pt] if park_pt else [_toward(lat, lng, lat + 0.01, lng, MILE_KM * 500)],
+        "mode": "walking", "loop": True,
+    }
+
+    typical = profile["typical_km"]
+    steady_min = _fmt_minutes(typical * profile["steady_pace"])
+    standard_text = f"About {typical:g} km at your steady pace, roughly {steady_min} minutes."
+    matches = sum(1 for d in run_distances if abs(d - typical) <= 0.15 * typical)
+    if matches >= 3:
+        standard_text += f" Matches {matches} of your last {len(run_distances)} runs."
+    # Turnaround at half the distance, headed toward the park when there
+    # is one: a real out-and-back rather than an abstract number.
+    head_to = park_pt or (lat + 0.01, lng)
+    turnaround = _toward(lat, lng, head_to[0], head_to[1], typical * 1000 / 2 / GRID)
+    standard = {
+        "key": "standard", "label": "standard", "text": standard_text,
+        "places": [], "stops": [turnaround], "mode": "walking", "loop": True,
+    }
+
+    long = _compose_long(profile, terrain, lat, lng, marin)
+
+    rows = [easy, standard, long]
+    if gyms:
+        g = gyms[0]
+        region = "Marin County, CA" if marin else "San Francisco, CA"
+        rows.append({
+            "key": "gym",
+            "label": "studio" if g.get("kind") == "studio" else "gym",
+            "text": f"{g['walk_min']} min walk.",
+            # The name renders as a maps place link so reviews and hours
+            # are one click away; coordinates alone reverse-geocode to a
+            # bare street address.
+            "place": {"name": g["name"], "query": f"{g['name']}, {region}"},
+            "places": [],
+            "stops": [(g["lat"], g["lng"])],
+            "mode": "walking",
+            "loop": False,
+        })
+
+    return {"intro": " ".join(intro), "intro_places": intro_places,
+            "runs": rows,
+            "outro": _compose_outro(profile, terrain)}
+
+
+def _compose_outro(profile: dict, terrain: sqlite3.Row | None) -> str:
+    """One compared-to-what-you-are-used-to line, only where the data
+    earns it. Silence beats a forced observation."""
+    if not terrain:
+        return ""
+    avg_climb = profile.get("avg_climb_m")
+    climb_per_km = profile.get("climb_per_km", 0)
+    if terrain["grade_class"] == "flat" and climb_per_km >= 10:
+        return "Flatter than what you are used to. Your pace will look suspicious here."
+    if terrain["grade_class"] in ("hilly", "steep") and avg_climb:
+        first_km = _strip_climb(terrain, 500)
+        if first_km is not None and first_km >= avg_climb:
+            return (
+                f"Your runs so far climb about {round(avg_climb / 5) * 5} m "
+                "on average. The easy loop here does that before the first kilometer."
+            )
+    return ""
+
+
+def _compose_long(profile: dict, terrain: sqlite3.Row | None,
+                  lat: float, lng: float, marin: bool) -> dict:
+    max_km = profile.get("max_km") or profile["typical_km"]
+    candidates = [a for a in TRAILS + BEACHES if (a.lat > 37.84) == marin]
+    dest = min(
+        candidates,
+        key=lambda a: abs(2 * _haversine_km(lat, lng, a.lat, a.lng) * GRID - max_km),
+    )
+    round_trip = 2 * _haversine_km(lat, lng, dest.lat, dest.lng) * GRID
+
+    if marin:
+        sentence = (
+            f"Drive to {dest.short} and run from there: about {round(max_km):g} km "
+            f"on the trails matches your longest."
+        )
+    elif round_trip > max_km * 1.7:
+        # Every anchor is far from this door; an honest suggestion is
+        # distance-first rather than destination-first.
+        sentence = (
+            f"About {round(max_km):g} km out and back at easy effort, "
+            f"or stretch it to {dest.short}, about {round(round_trip):g} km round trip."
+        )
+    else:
+        sentence = f"About {round(round_trip):g} km out and back to {dest.short}."
+        stretch = round_trip - max_km
+        if stretch > 1:
+            sentence += f" That is about {round(stretch):g} km past your longest, so ease into it."
+    if terrain:
+        sentence += " " + _LONG_CLIMB[terrain["grade_class"]]
+
+    places = [dest.short]
+    stops = [(dest.lat, dest.lng)]
+    bakery = min(BAKERIES, key=lambda b: _haversine_km(dest.lat, dest.lng, b.lat, b.lng))
+    bakery_m = _haversine_km(dest.lat, dest.lng, bakery.lat, bakery.lng) * 1000
+    if bakery_m <= BAKERY_FINISH_MAX_M:
+        end = "trailhead" if marin else "turnaround"
+        if bakery_m <= 400:
+            dist = f"practically at the {end}"
+        elif bakery_m < 950:
+            dist = f"about {round(bakery_m / 100) * 100:g} m from the {end}"
+        else:
+            dist = f"about {round(bakery_m / 100) / 10:g} km from the {end}"
+        run_km = max_km if marin else round_trip
+        n = max(1, round(run_km / KM_PER_CROISSANT))
+        count = _NUMBER_WORDS[n] if n < len(_NUMBER_WORDS) else str(n)
+        sentence += (
+            f" {bakery.short} is {dist}. The run is worth roughly "
+            f"{count} croissant{'s' if n != 1 else ''}."
+        )
+        places.append(bakery.short)
+        if not marin:
+            # The walking route loops door, anchor, bakery, door. The
+            # Marin route is just the drive to the trailhead.
+            stops.append((bakery.lat, bakery.lng))
+
+    return {"key": "long", "label": "long run", "text": sentence,
+            "places": places, "stops": stops,
+            "mode": "driving" if marin else "walking", "loop": not marin}
