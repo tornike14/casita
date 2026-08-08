@@ -163,6 +163,30 @@ CREATE TABLE IF NOT EXISTS actions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_actions_listing ON actions (listing_key, ts);
+
+-- Terrain read per listing, precomputed by scripts/fetch_terrain.py from
+-- OpenStreetMap and Copernicus DEM data. Grades come from a 90 m DEM, so
+-- they are neighborhood-scale estimates rather than street-precise values.
+CREATE TABLE IF NOT EXISTS listing_terrain (
+  listing_key TEXT PRIMARY KEY,
+  elevation_m REAL,
+  grade_pct REAL,
+  grade_class TEXT,          -- 'flat' | 'rolling' | 'hilly' | 'steep'
+  park_name TEXT,            -- nearest named park or reserve, if any
+  park_lat REAL,             -- nearest point on its boundary
+  park_lng REAL,
+  park_walk_min INTEGER,
+  profile_json TEXT          -- [[meters_from_door, elevation_m], ...] toward the park
+);
+
+-- Gym pool from OSM (leisure=fitness_centre), shared across listings.
+-- Nearest-gym attribution happens at read time in terrain.gyms_near.
+CREATE TABLE IF NOT EXISTS training_gyms (
+  osm_id TEXT PRIMARY KEY,   -- 'node/123' or 'way/456'
+  name TEXT NOT NULL,
+  lat REAL NOT NULL,
+  lng REAL NOT NULL
+);
 """
 
 COLUMNS = [

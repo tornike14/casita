@@ -107,9 +107,14 @@ def _haversine_km(a_lat: float, a_lng: float, b_lat: float, b_lng: float) -> flo
     return 2 * R * math.asin(math.sqrt(s))
 
 
-def _haversine_minutes(lat: float, lng: float, anchor: Anchor) -> int:
-    km = _haversine_km(lat, lng, anchor.lat, anchor.lng) * _GRID_FACTOR
+def walk_minutes(from_lat: float, from_lng: float, to_lat: float, to_lng: float) -> int:
+    """Offline walk estimate between two points, no API involved."""
+    km = _haversine_km(from_lat, from_lng, to_lat, to_lng) * _GRID_FACTOR
     return max(1, round((km / _WALK_SPEED_KMH) * 60))
+
+
+def _haversine_minutes(lat: float, lng: float, anchor: Anchor) -> int:
+    return walk_minutes(lat, lng, anchor.lat, anchor.lng)
 
 
 def _haversine_drive_minutes(lat: float, lng: float, anchor: Anchor) -> int:
