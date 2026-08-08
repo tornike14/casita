@@ -1226,7 +1226,8 @@ def demo(fixture: Path, host: str, port: int):
 )
 @click.option(
     "--db", type=click.Path(dir_okay=False, path_type=Path), default=None,
-    help="Target database. Defaults to the usual casita DB.",
+    help="Target database. Defaults to the demo fixture, so import then "
+         "demo shows your runs.",
 )
 def training_cmd(import_dir: Path | None, privacy_radius: float, db: Path | None):
     """Import GPX runs and build the training profile behind the
@@ -1235,6 +1236,10 @@ def training_cmd(import_dir: Path | None, privacy_radius: float, db: Path | None
 
     if db:
         os.environ["CASITA_DB_PATH"] = str(db)
+    elif "CASITA_DB_PATH" not in os.environ:
+        # The demo renders DEMO_FIXTURE, not the live DB. Importing into
+        # the same file keeps import-then-demo one obvious flow.
+        os.environ["CASITA_DB_PATH"] = str(DEMO_FIXTURE)
     with storage.connect() as conn:
         if import_dir:
             profile = import_folder(

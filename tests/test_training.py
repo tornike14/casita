@@ -395,6 +395,17 @@ def test_outro_silent_when_terrain_is_unremarkable():
     assert week["outro"] == ""
 
 
+def test_training_cmd_defaults_to_the_demo_fixture(monkeypatch):
+    from click.testing import CliRunner
+
+    import casita
+
+    monkeypatch.delenv("CASITA_DB_PATH", raising=False)
+    result = CliRunner().invoke(casita.cli, ["training"])
+    assert result.exit_code == 0
+    assert "steady_pace" in result.output
+
+
 def test_route_url_loops_home_or_ends_at_the_last_stop():
     from casita.listing_page import _route_url
 
