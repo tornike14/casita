@@ -106,19 +106,16 @@ MARTIAL_WORDS = ("jiu-jitsu", "jiu jitsu", "jujitsu", "karate", "judo",
 
 
 def is_martial_arts(name: str, tags: dict) -> bool:
-    """Martial arts academies are tagged fitness_centre too, but they
-    are not where a runner goes for a strength day. Boxing gyms stay:
-    bags, conditioning and weights."""
+    """Martial arts academies are tagged fitness_centre too; they are
+    excluded from the gym pool. Boxing gyms stay."""
     haystack = (tags.get("sport", "") + " " + name).lower()
     return any(w in haystack for w in MARTIAL_WORDS)
 
 
 def gym_kind(name: str, tags: dict) -> str:
-    """OSM tags yoga studios and boutique training spaces as
-    fitness_centre too. The sport tag or the name tells them apart from
-    real gyms; wellness or studio in a name means class-based boutique,
-    not racks and machines. A name that says gym outranks the studio
-    words (LiveFitGym Wellness Club is a gym)."""
+    """Split fitness_centre into gym vs studio from the sport tag and
+    the name. A name containing gym wins over the studio words
+    (LiveFitGym Wellness Club)."""
     if "gym" in name.lower():
         return "gym"
     haystack = (tags.get("sport", "") + " " + name).lower()

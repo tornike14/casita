@@ -181,9 +181,8 @@ CREATE TABLE IF NOT EXISTS listing_terrain (
 
 -- Gym pool from OSM (leisure=fitness_centre), shared across listings.
 -- Nearest-gym attribution happens at read time in terrain.gyms_near.
--- kind separates real gyms from yoga and pilates studios, which OSM
--- tags as fitness_centre too; calling a yoga studio a gym is the kind
--- of small lie that makes the whole section untrustworthy.
+-- kind separates real gyms from yoga/pilates studios; OSM tags both as
+-- fitness_centre.
 CREATE TABLE IF NOT EXISTS training_gyms (
   osm_id TEXT PRIMARY KEY,   -- 'node/123' or 'way/456'
   name TEXT NOT NULL,

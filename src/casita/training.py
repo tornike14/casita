@@ -138,10 +138,9 @@ def mask_home(points: list[tuple], radius_m: float,
               homes: list[tuple[float, float]] | None = None) -> list[tuple]:
     """Drop every point within radius_m of any home coordinate.
 
-    homes defaults to this run's start. An import batch passes every
-    run's start instead: each one is a doorstep (yours, a friend's),
-    and a run that started at the park can still trot past your own
-    front door mid-route.
+    homes defaults to this run's start. Imports pass every start in the
+    batch instead: a run that began elsewhere can still pass another
+    run's start mid-route.
     """
     if radius_m <= 0:
         return list(points)
@@ -339,7 +338,7 @@ MILE_KM = 1.609
 GRID = 1.3
 BAKERY_FINISH_MAX_M = 1200
 # Running burns roughly 60 kcal per km and a butter croissant is about
-# 300, so one croissant per five kilometers. Rough on purpose.
+# 300, so one croissant per five kilometers.
 KM_PER_CROISSANT = 5
 
 _NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six",
@@ -399,7 +398,7 @@ def week_for(profile: dict, terrain: sqlite3.Row | None, gyms: list[dict],
              lat: float, lng: float, marin: bool,
              run_distances: list[float]) -> dict | None:
     """Compose the three-run week for one address, or None when there is
-    not enough data to say anything honest.
+    not enough data.
 
     Each run carries the place names it mentions and the route stops
     behind it, so the renderer can highlight the names and link a
@@ -478,7 +477,7 @@ def week_for(profile: dict, terrain: sqlite3.Row | None, gyms: list[dict],
 
 def _compose_outro(profile: dict, terrain: sqlite3.Row | None) -> str:
     """One compared-to-what-you-are-used-to line, only where the data
-    earns it. Silence beats a forced observation."""
+    supports it."""
     if not terrain:
         return ""
     avg_climb = profile.get("avg_climb_m")
