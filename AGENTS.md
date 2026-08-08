@@ -80,6 +80,32 @@ docs page before changing code.
 - For configuration, prefer the existing environment-variable pattern in the
   owning module unless you are deliberately centralizing a broader config surface.
 
+## Training Subsystem (fork)
+
+Adds a per-listing "Training from this door" section: terrain read, nearest
+gym, a three-run week composed from imported GPX plus route links.
+
+- `src/casita/terrain.py` - grade classes, park access, gym and studio lookup.
+- `src/casita/training.py` - GPX import, privacy mask, runner profile, week
+  composer.
+- `scripts/fetch_terrain.py` - one-time Overpass and Open-Meteo fetch written
+  into the fixture; raw responses cache under `~/.casita/terrain_cache`.
+- Tables: `listing_terrain`, `training_gyms`, `training_runs`,
+  `training_profile`. The scrape-session `runs` table is unrelated.
+- Sanitized GPX copies live in `fixtures/runs/`.
+
+```bash
+uv run casita training --import <folder>   # import GPX, rebuild the profile
+uv run casita training                     # show the stored profile
+```
+
+Working rules:
+
+- Run `make check` after every change.
+- Never commit raw GPX or any geometry within the privacy radius of a run
+  start; the import masks before anything is written.
+- Ask before schema changes.
+
 ## Testing
 
 Tests follow the pattern:
