@@ -13,6 +13,100 @@ This is not a product or service. It is published as-is, under MIT, as a
 personal-use codebase for an interview loop. The interesting part is what a
 candidate chooses to improve.
 
+## This fork: training from this door
+
+Casita answers where two large dogs can live. This fork adds the household's
+next question: what does my training life look like from this front door.
+
+When I hunted my own rental in New Jersey I checked parks and gyms before I
+checked the kitchen, because if running doesn't survive a move, neither do I.
+Rental sites never answer that question. The brief said have fun, so I built
+the feature I kept wishing they had. There's a selfish motive too: if this
+goes well I'm this tool's next real user, searching these exact listings. I
+built the part I'd need the week I land.
+
+Every listing with coordinates gets a terrain read, plus the nearest gym
+with a walk time and a three-run week. The plans come from my real running history:
+Strava GPX exports parsed into pace bands, typical distances and climb
+tolerance. Composition is deterministic Python over the fixture. No LLM
+writes the plans.
+
+One listing's section, verbatim from the demo:
+
+> **Training from this door**
+>
+> This block sits on a gentle grade, about 4%. Cabrillo Playground is about
+> a 6 minute walk.
+>
+> *elevation strip: your door · 24 m, Cabrillo Playground · 40 m*
+>
+> **easy day** One mile out and back toward Cabrillo Playground, about 10
+> minutes at your easy pace. About 15 m of climb.
+> **standard** About 5.3 km at your steady pace, roughly 35 minutes. Matches
+> 7 of your last 15 runs.
+> **long run** About 12 km out and back to Inspiration Pt. That is about
+> 1 km past your longest, so ease into it. Gently rolling on the way out.
+> Arsicault is about 1 km from the turnaround. The run is worth roughly two
+> croissants.
+> **gym** Muscle Beach, 12 min walk.
+
+Each run links a Google Maps walking route from the door through its stops
+and back. Marin listings get drive-to-trailhead phrasing instead. The demo
+below renders all of it; click into any listing.
+
+The easy day is one mile out and back everywhere. Smallest run that still
+counts.
+
+### Point it at your own running life
+
+Export your activities from Strava (the per-activity GPX export works as is),
+drop them in a folder and run:
+
+```bash
+uv run casita training --import path/to/gpx
+uv run casita demo
+```
+
+The import writes the same fixture the demo renders, so those two commands
+are the whole flow. Stats are computed from your full tracks first. What gets stored is
+sanitized: every point within the privacy radius of any run start in the
+batch is dropped (default 250 m, `--privacy-radius` to change it). Heart
+rate is stripped and dates become day offsets. The database never contains
+anyone's doorstep.
+
+### What I didn't build, on purpose
+
+Ranking is untouched; a test proves ordering is identical with the training
+tables populated and emptied. No runnability score, no preferences layer, no
+Strava OAuth, no gym prices. The demo stays keyless.
+
+### Three things that went wrong first
+
+The privacy mask had a hole. Each file masked around its own start, but one
+run starts at a football field and finishes past my front door, so the
+pass-by survived. A verifier that checks sanitized output against every raw
+start caught a point 3 m from a doorstep. The mask covers the union of all
+starts in the batch. That near-miss is a test now.
+
+The first version of the grade formula called most of SF steep, including
+the Sunset, which is famously flat. Taking the steepest compass direction
+always finds a hill in this city. A plane fit through all nine elevation
+samples gave believable numbers: Richmond avenues about 1%, Sausalito bluffs
+20% and up.
+
+The repo's own leak validator rejected my terrain data once: a park name
+from OSM contained a street it protects. The fetch script now runs every OSM
+name through the validator's patterns before anything enters the fixture.
+Upstream's guardrails held against data they never knew about.
+
+### What I'd do next
+
+An eval harness for the composer: render the section for every fixture
+listing, screenshot-diff it and assert each number in the prose against the
+database it came from. Then a per-room view of the 2bd+ listings: if this
+move happens I'll be splitting rent. Casita should know that about me the
+way it knows my long-run distance.
+
 ## Demo
 
 The demo is credentials-free and uses a sanitized SQLite fixture with cached
