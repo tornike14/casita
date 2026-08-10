@@ -66,6 +66,34 @@ Ranking is untouched; a test proves ordering is identical with the training
 tables populated and emptied. No runnability score, no preferences layer, no
 Strava OAuth, no gym prices. The demo stays keyless.
 
+### Reading the rest of it
+
+I kept reading after shipping, mostly the ranking and scraping paths.
+
+rank.py scores laundry and parking by matching exact strings, but those
+fields are free text. The parking check looks for the phrase "no parking",
+so a listing that says "no on-site parking" misses the exclusion and picks
+up the bonus anyway. A listing that writes "w/d in unit" instead of
+"in-unit" gets no laundry credit at all. Both go away if the fields are
+normalized at extraction time.
+
+zillow.py guards against records without a zpid, but the line above the
+guard falls back to Zillow's map id, which for building pages is a
+coordinate string. Buildings come through as listings with no price and no
+beds. The demo has 27 of them and six sit in the ranker's top 20. Dropping
+the fallback keeps them out.
+
+When a listing has no coordinates, dedup.py falls back to comparing
+addresses. Zillow's "(undisclosed Address)" placeholder gets compared like
+a real address, so unrelated listings can look like the same property. Two
+in the fixture are only kept apart by the price check. The placeholder
+should be treated as a missing address.
+
+None of this got touched, on purpose. Four hours buys one finished thing or
+three half ones. A training week that works end to end says more about how
+I'd work than three careful patches would. This is where I'd start on day
+one.
+
 ### Three things that went wrong first
 
 The privacy mask had a hole. Each file masked around its own start, but one
